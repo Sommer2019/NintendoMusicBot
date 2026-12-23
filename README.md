@@ -7,6 +7,13 @@ Ein kleiner, **lokal laufender** Discord-Bot, der das **Browser-Audio** (z. B. v
 Du loggst dich ganz normal per GUI im Browser bei Nintendo Music ein und spielst
 ab — der Bot überträgt nur den Ton. Er kümmert sich nicht um Login/DRM.
 
+Mit **`/youtube <Titel oder Link>`** spielt er außerdem YouTube ohne
+eingeblendete Werbung, ganz ohne Browser.
+
+> **Raspberry Pi 5 / Docker:** siehe [SETUP-DOCKER.md](SETUP-DOCKER.md). Dort
+> steht auch der optionale Mail-Container für Claude. Die Schritte unten gelten
+> für Windows.
+
 ## Wichtige Grenzen (bitte zuerst lesen)
 
 - **Nur Server-Voice-Channels.** Discord-Bots können technisch **nicht** in
@@ -86,7 +93,8 @@ npm start
 5. Im **Browser** Nintendo Music abspielen → es läuft im Voice-Channel.
 6. **`/ping`** ist ein kleiner Test. **`/volume up|down [anzahl]`** ändert die Lautstärke in 10%-Schritten, **`/volume set <prozent>`** setzt sie direkt.
 7. **`/track <name>`** und **`/title <name>`** suchen Titel zum Abspielen. **`/queue add <name>`** reiht ein, **`/queue clear`** leert die Warteschlange.
-8. **`/leave`** stoppt und trennt den Bot. **`/status`** zeigt den Zustand.
+8. **`/youtube <suche>`** spielt YouTube-Titel, -Links und -Playlists. Ohne Docker brauchst du dafür Python und `pip install "yt-dlp[default]"`. Solange YouTube läuft, gelten `/pause`, `/skip`, `/loop` usw. dafür.
+9. **`/leave`** stoppt und trennt den Bot. **`/status`** zeigt den Zustand.
 
 > Hinweis: Der Discord-Bot antwortet jetzt sofort auf Slash-Commands. Falls du auf dem Pi keinen echten Desktop-Server hast, wird für den Browser automatisch Xvfb genutzt.
 

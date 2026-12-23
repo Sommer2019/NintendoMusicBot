@@ -10,6 +10,7 @@
 //    /play /pause /skip[anzahl] /back[anzahl] /loop[modus]
 //    /volume up[anzahl] /volume down[anzahl] /volume set <prozent>
 //    /track <name> /title <name> /queue add <name> | /queue clear
+//    /youtube <suche|link>  (ohne Browser und ohne Werbung, siehe youtube.js)
 // ---------------------------------------------------------------------------
 
 const { spawn } = require("node:child_process");
@@ -19,7 +20,7 @@ const path = require("node:path");
 // FFmpeg-Pfad: per config.ffmpegPath ueberschreibbar (gesetzt nach config-Load).
 // Wichtig auf Linux/Pi, weil "ffmpeg-static" oft KEINEN PulseAudio-Input kann
 // -> dort System-FFmpeg: "ffmpegPath": "ffmpeg" (vorher: sudo apt install ffmpeg).
-let ffmpegPath = require("ffmpeg-static");
+let ffmpegPath = process.env.FFMPEG_PATH || require("ffmpeg-static");
 const {
   Client,
   GatewayIntentBits,
@@ -44,9 +45,12 @@ const {
   getVoiceConnection,
   entersState,
 } = require("@discordjs/voice");
+const { resolveTracks, YouTubeSession } = require("./youtube");
 
 // --- Konfiguration laden ---------------------------------------------------
-const configPath = path.join(__dirname, "config.json");
+// DATA_DIR (Docker): Ordner fuer config.json, Login-Profil und autojoin.json.
+const dataDir = process.env.DATA_DIR || __dirname;
+const configPath = path.join(dataDir, "config.json");
 if (!fs.existsSync(configPath)) {
   console.error(
     "config.json fehlt. Kopiere config.example.json -> config.json und trage\n" +
@@ -123,9 +127,12 @@ async function stopBrowser() {
   }
 }
 
-// Browser nur stoppen, wenn keine Guild mehr streamt.
+// Browser nur stoppen, wenn keine Guild mehr streamt (YouTube zaehlt mit, weil
+// danach wieder Nintendo Music weiterlaufen kann).
 function stopBrowserIfIdle() {
-  if (activeFfmpeg.size === 0) stopBrowser().catch(() => {});
+  if (activeFfmpeg.size === 0 && ytSessions.size === 0) {
+    stopBrowser().catch(() => {});
+  }
 }
 
 // --- "Now Playing": Presence-Text + Embed-Karte pro Channel ----------------
@@ -214,11 +221,12 @@ function isNpCard(message) {
 // Karte ganz unten NEU posten (alte loeschen) -> bleibt immer letzte Nachricht.
 async function restickNowPlaying(guildId) {
   const channel = npChannels.get(guildId);
-  if (!channel || !npLast) return;
+  const np = ytSessions.has(guildId) ? ytSessions.get(guildId).current : npLast;
+  if (!channel || !np) return;
   try {
     const old = npMessages.get(guildId);
     if (old) await old.delete().catch(() => {});
-    const msg = await channel.send({ embeds: [makeNpEmbed(npLast)] });
+    const msg = await channel.send({ embeds: [makeNpEmbed(np)] });
     npMessages.set(guildId, msg);
   } catch (err) {
     console.error("[nowplaying] Karte konnte nicht gepostet werden:", err.message);
@@ -235,7 +243,9 @@ function scheduleRestick(guildId) {
 }
 
 async function updateNowPlaying() {
-  if (!browserHandle || npChannels.size === 0) return;
+  // Server, die gerade YouTube hoeren, haben ihre eigene Karte.
+  const guildIds = [...npChannels.keys()].filter((id) => !ytSessions.has(id));
+  if (!browserHandle || guildIds.length === 0) return;
   const np = await browserHandle.nowPlaying();
   if (!np) return;
 
@@ -251,7 +261,7 @@ async function updateNowPlaying() {
   });
 
   // 2) Karte bei Track-Wechsel in jedem aktiven Channel unten neu posten.
-  for (const guildId of npChannels.keys()) {
+  for (const guildId of guildIds) {
     await restickNowPlaying(guildId);
   }
 }
@@ -316,10 +326,267 @@ function stopCapture(guildId) {
   }
 }
 
+// --- YouTube (ohne Browser, ohne Werbung) ----------------------------------
+/** @type {Map<string, import("@discordjs/voice").AudioPlayer>} */
+const players = new Map(); // guildId -> Player der aktuellen Verbindung
+/** @type {Map<string, YouTubeSession>} */
+const ytSessions = new Map(); // guildId -> nur vorhanden, solange YouTube laeuft
+
+function playYouTubeTrack(guildId, track) {
+  const session = ytSessions.get(guildId);
+  const player = players.get(guildId);
+  if (!session || !player) return;
+
+  const resource = createAudioResource(session.openStream(track), {
+    inputType: StreamType.Raw,
+    inlineVolume: true,
+  });
+  session.resource = resource;
+  session.setVolume(session.volume);
+  player.play(resource);
+  stopCapture(guildId); // Browser-Ton hier nicht mehr mitschneiden
+
+  client.user?.setActivity({ name: track.title, type: ActivityType.Listening });
+  restickNowPlaying(guildId).catch(() => {});
+}
+
+// Weiter zum naechsten Titel; ist die Liste leer, zurueck zu Nintendo Music.
+function advanceYouTube(guildId, opts) {
+  const track = ytSessions.get(guildId)?.advance(opts);
+  if (track) playYouTubeTrack(guildId, track);
+  else endYouTube(guildId, { resumeBrowser: true });
+}
+
+// YouTube beenden und wieder den Browser-Ton streamen.
+function endYouTube(guildId, { resumeBrowser = false } = {}) {
+  const session = ytSessions.get(guildId);
+  if (!session) return;
+  dropYouTube(guildId);
+  npLastKey = null; // Nintendo-Karte wieder posten
+  client.user?.setActivity();
+
+  const player = players.get(guildId);
+  // Browser nie gestartet (nur /youtube benutzt)? Dann gibt es nichts zu streamen.
+  if (player && (browserHandle || !browserEnabled)) {
+    player.play(createCaptureResource(guildId));
+  } else {
+    player?.stop(true);
+  }
+  if (resumeBrowser && session.resumeBrowser) {
+    browserHandle?.play().catch(() => {});
+  }
+}
+
+// Nur aufraeumen, ohne etwas anderes zu starten (Bot verlaesst den Channel).
+function dropYouTube(guildId) {
+  ytSessions.get(guildId)?.stopStream();
+  ytSessions.delete(guildId);
+}
+
+// Laeuft, sobald eine Quelle zu Ende ist.
+async function onPlayerIdle(guildId, playedMs) {
+  if (!getVoiceConnection(guildId)) return;
+  const session = ytSessions.get(guildId);
+  if (!session) {
+    if (browserHandle || !browserEnabled) {
+      players.get(guildId)?.play(createCaptureResource(guildId));
+    }
+    return;
+  }
+  // Kam gar kein Ton, war der Titel nicht abspielbar (gesperrt, geloescht, …).
+  const failed = playedMs < 500;
+  const track = session.current;
+  advanceYouTube(guildId, { failed });
+  if (failed && track) {
+    await npChannels
+      .get(guildId)
+      ?.send(`⚠️ **${track.title}** ließ sich nicht abspielen – übersprungen.`)
+      .catch(() => {});
+  }
+}
+
+// Nintendo Music anhalten, solange YouTube laeuft – ausser ein anderer Server
+// hoert gerade zu (alle teilen sich denselben Browser).
+async function pauseBrowserForYouTube(session) {
+  const h = browserHandle;
+  if (!h || activeFfmpeg.size > 0) return;
+  try {
+    session.resumeBrowser = await h.isPlaying();
+    if (session.resumeBrowser) await h.pause();
+  } catch (err) {
+    console.warn("[youtube] Nintendo Music nicht pausiert:", err.message);
+  }
+}
+
+async function handleYouTubeCommand(interaction) {
+  const guildId = interaction.guildId;
+  const query = interaction.options.getString("suche", true);
+  const now = interaction.options.getBoolean("sofort") ?? false;
+  const voiceChannel = interaction.member?.voice?.channel;
+  if (!getVoiceConnection(guildId) && !voiceChannel) {
+    return interaction.reply({
+      content: "Geh erst in einen Voice-Channel, dann /youtube.",
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+  await interaction.deferReply();
+
+  let tracks;
+  try {
+    tracks = await resolveTracks(query);
+  } catch (err) {
+    console.error("[youtube] Suche fehlgeschlagen:", err.message);
+    return interaction.editReply(
+      /unsupported url/i.test(err.message)
+        ? "Diese Seite wird nicht unterstützt."
+        : "Konnte das nicht laden. Details stehen im Bot-Log."
+    );
+  }
+  if (tracks.length === 0) {
+    return interaction.editReply(`Nichts für **${query.slice(0, 200)}** gefunden.`);
+  }
+
+  try {
+    if (!getVoiceConnection(guildId)) {
+      await joinAndStream(interaction.guild, voiceChannel, interaction.channel, {
+        withBrowser: false,
+      });
+    }
+  } catch (err) {
+    console.error("[youtube] Beitritt fehlgeschlagen:", err);
+    getVoiceConnection(guildId)?.destroy();
+    return interaction.editReply("Konnte dem Voice-Channel nicht beitreten.");
+  }
+  if (interaction.channel) npChannels.set(guildId, interaction.channel);
+
+  let session = ytSessions.get(guildId);
+  const isNew = !session;
+  if (isNew) {
+    session = new YouTubeSession({
+      ffmpegPath,
+      volume: browserHandle?.getVolume() ?? 100,
+    });
+    ytSessions.set(guildId, session);
+  }
+  if (now && !isNew) session.queue.unshift(...tracks);
+  else session.add(tracks);
+
+  const startNow = isNew || now;
+  if (startNow) advanceYouTube(guildId, { skip: true });
+  if (isNew) await pauseBrowserForYouTube(session);
+
+  const more = tracks.length > 1 ? ` (+${tracks.length - 1} weitere)` : "";
+  return interaction.editReply({
+    embeds: [
+      trackEmbed(
+        (startNow ? "▶️ Spielt jetzt" : "➕ Eingereiht") + more,
+        tracks[0]
+      ),
+    ],
+  });
+}
+
+// Diese Befehle steuern YouTube, solange dort etwas laeuft. Alles andere
+// (/track, /title, /playlist, /play <titel>) wechselt zurueck zu Nintendo Music.
+function isYouTubeControl(interaction) {
+  if (!ytSessions.has(interaction.guildId)) return false;
+  const name = interaction.commandName;
+  if (name === "play") return !interaction.options.getString("titel");
+  return ["pause", "skip", "back", "loop", "volume", "queue"].includes(name);
+}
+
+async function handleYouTubeControl(interaction) {
+  const guildId = interaction.guildId;
+  const session = ytSessions.get(guildId);
+  const player = players.get(guildId);
+
+  switch (interaction.commandName) {
+    case "play":
+      player?.unpause();
+      return interaction.reply("▶️ Weiter geht's.");
+    case "pause":
+      player?.pause();
+      return interaction.reply("⏸️ Pausiert.");
+    case "skip": {
+      const count = interaction.options.getInteger("anzahl") ?? 1;
+      for (let i = 1; i < count && session.queue.length > 0; i++) {
+        session.advance({ skip: true });
+      }
+      advanceYouTube(guildId, { skip: true });
+      const next = ytSessions.get(guildId)?.current;
+      return interaction.reply(
+        next ? `⏭️ Weiter mit **${next.title}**.` : "⏭️ YouTube-Liste ist zu Ende."
+      );
+    }
+    case "back": {
+      const count = interaction.options.getInteger("anzahl") ?? 1;
+      for (let i = 0; i < count; i++) session.back();
+      playYouTubeTrack(guildId, session.current);
+      return interaction.reply(`⏮️ **${session.current.title}**`);
+    }
+    case "loop": {
+      const order = ["stop", "all", "one"];
+      session.loop =
+        interaction.options.getString("modus") ??
+        order[(order.indexOf(session.loop) + 1) % order.length];
+      return interaction.reply(
+        {
+          one: "🔂 Wiederhole **einen Titel**.",
+          all: "🔁 Wiederhole **alle**.",
+          stop: "➡️ Wiederholung **aus**.",
+        }[session.loop]
+      );
+    }
+    case "volume": {
+      const sub = interaction.options.getSubcommand();
+      const delta = (interaction.options.getInteger("anzahl") ?? 1) * 10;
+      const target =
+        sub === "set"
+          ? interaction.options.getInteger("prozent", true)
+          : session.volume + (sub === "up" ? delta : -delta);
+      const v = session.setVolume(target);
+      // Gleiche Lautstaerke behalten, wenn danach Nintendo Music weiterlaeuft.
+      browserHandle?.setVolume(v).catch(() => {});
+      return interaction.reply(`🎚️ Lautstärke: ${v}%`);
+    }
+    case "queue": {
+      if (interaction.options.getString("aktion", true) === "clear") {
+        session.queue.length = 0;
+        return interaction.reply("🧹 YouTube-Warteschlange geleert.");
+      }
+      const q = interaction.options.getString("name");
+      if (!q) {
+        return interaction.reply({
+          content: "Zum **Einreihen** brauche ich einen Titel (Option `name`).",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      await interaction.deferReply();
+      const tracks = await resolveTracks(q).catch((err) => {
+        console.error("[youtube] Suche fehlgeschlagen:", err.message);
+        return [];
+      });
+      if (tracks.length === 0) {
+        return interaction.editReply(`Nichts für **${q.slice(0, 200)}** gefunden.`);
+      }
+      session.add(tracks);
+      // Waehrend der Suche kann der letzte Titel geendet haben.
+      if (ytSessions.get(guildId) !== session) {
+        return interaction.editReply(
+          "Die YouTube-Liste war gerade zu Ende. Starte neu mit `/youtube`."
+        );
+      }
+      return interaction.editReply({
+        embeds: [trackEmbed("➕ Eingereiht", tracks[0])],
+      });
+    }
+  }
+}
+
 // --- 24/7-Dauerbetrieb -----------------------------------------------------
 // Persistenter Channel: per /stay gesetzt, beim Start automatisch betreten,
 // bei Trennung automatisch wieder verbunden. Gespeichert in autojoin.json.
-const autojoinPath = path.join(__dirname, "autojoin.json");
+const autojoinPath = path.join(dataDir, "autojoin.json");
 const persistentGuilds = new Set(); // guildIds, die 24/7 bleiben sollen
 const stayAutoPaused = new Set(); // guildIds, deren Wiedergabe wegen leerem Talk pausiert wurde
 
@@ -363,8 +630,12 @@ function countHumanMembersInVoiceChannel(guild, channelId) {
 }
 
 async function syncStayAudioState(guildId) {
-  if (!persistentGuilds.has(guildId) || !browserEnabled) return;
-  const h = browserHandle;
+  if (!persistentGuilds.has(guildId)) return;
+  // Laeuft YouTube, wird der Player angehalten, sonst der Browser.
+  const player = ytSessions.has(guildId) ? players.get(guildId) : null;
+  const h = player
+    ? { pause: () => player.pause(), play: () => player.unpause() }
+    : browserHandle;
   if (!h) return;
 
   const guild = client.guilds.cache.get(guildId);
@@ -391,9 +662,16 @@ async function syncStayAudioState(guildId) {
 
 // Gemeinsame Join-/Stream-Logik fuer /join, /stay und Auto-Join.
 // Wirft bei Fehler (z. B. Browser-Start) -> Aufrufer faengt.
-async function joinAndStream(guild, voiceChannel, textChannel) {
+// withBrowser=false (nur /youtube): beitreten, ohne den Browser zu starten.
+const wiredConnections = new WeakSet(); // Verbindungen mit Disconnect-Handler
+async function joinAndStream(
+  guild,
+  voiceChannel,
+  textChannel,
+  { withBrowser = true } = {}
+) {
   const guildId = guild.id;
-  if (browserEnabled) await ensureBrowser();
+  if (browserEnabled && withBrowser) await ensureBrowser();
 
   const connection = joinVoiceChannel({
     channelId: voiceChannel.id,
@@ -403,22 +681,34 @@ async function joinAndStream(guild, voiceChannel, textChannel) {
   });
   await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
 
+  // Zweites /join im selben Server: alten Player stilllegen, sonst nehmen sich
+  // beide gegenseitig die Aufnahme weg.
+  const oldPlayer = players.get(guildId);
+  if (oldPlayer) {
+    oldPlayer.removeAllListeners(AudioPlayerStatus.Idle);
+    oldPlayer.stop(true);
+  }
+
   const player = createAudioPlayer({
     behaviors: { noSubscriber: NoSubscriberBehavior.Play },
   });
-  player.on(AudioPlayerStatus.Idle, () => {
-    if (getVoiceConnection(guildId)) {
-      player.play(createCaptureResource(guildId));
-    }
-  });
+  player.on(AudioPlayerStatus.Idle, (oldState) =>
+    onPlayerIdle(guildId, oldState.playbackDuration ?? 0)
+  );
   player.on("error", (err) => console.error("[player]", err.message));
+  players.set(guildId, player);
   connection.subscribe(player);
-  player.play(createCaptureResource(guildId));
+
+  const ytTrack = ytSessions.get(guildId)?.current;
+  if (ytTrack) playYouTubeTrack(guildId, ytTrack); // z. B. nach Reconnect
+  else if (withBrowser) player.play(createCaptureResource(guildId));
 
   // Channel fuer die "Spielt gerade"-Karte merken – aber NICHT starten.
   // Das Tracking beginnt erst, wenn wirklich etwas abgespielt wird (/play, /track).
   if (browserEnabled && textChannel) npChannels.set(guildId, textChannel);
 
+  if (wiredConnections.has(connection)) return voiceChannel.name;
+  wiredConnections.add(connection);
   connection.on(VoiceConnectionStatus.Disconnected, async () => {
     if (persistentGuilds.has(guildId)) {
       // 24/7: erst auf automatischen Reconnect warten, sonst neu beitreten.
@@ -438,6 +728,7 @@ async function joinAndStream(guild, voiceChannel, textChannel) {
         setTimeout(() => rejoinPersistent(guildId), 5_000);
       }
     } else {
+      dropYouTube(guildId);
       stopCapture(guildId);
       clearNowPlayingFor(guildId);
       stopBrowserIfIdle();
@@ -666,6 +957,21 @@ const commands = [
     .addStringOption((o) =>
       o.setName("name").setDescription("Playlist-Name").setRequired(true)
     ),
+  new SlashCommandBuilder()
+    .setName("youtube")
+    .setDescription("YouTube ohne Werbung abspielen (auch SoundCloud-/Bandcamp-Links u. a.)")
+    .addStringOption((o) =>
+      o
+        .setName("suche")
+        .setDescription("Titel, Video-Link oder Playlist-Link")
+        .setRequired(true)
+    )
+    .addBooleanOption((o) =>
+      o
+        .setName("sofort")
+        .setDescription("Sofort abspielen statt hinten einreihen")
+        .setRequired(false)
+    ),
 ].map((c) => c.toJSON());
 
 async function registerCommands() {
@@ -785,6 +1091,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           components: [],
         });
       }
+      endYouTube(interaction.guildId);
       const info = await h.playResultIndex(pending.query, index);
       return interaction.editReply({
         content: null,
@@ -812,8 +1119,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (interaction.commandName === "status") {
     const playing = activeFfmpeg.has(guildId);
+    const yt = ytSessions.get(guildId);
     return interaction.reply({
-      content: playing ? "Streame gerade. 🎵" : "Streame gerade nichts.",
+      content: yt?.current
+        ? `YouTube: **${yt.current.title}** (${yt.queue.length} in der Warteschlange). 🎵`
+        : playing
+          ? "Streame gerade. 🎵"
+          : "Streame gerade nichts.",
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -823,6 +1135,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
       content: "Pong! 🏓",
       flags: MessageFlags.Ephemeral,
     });
+  }
+
+  if (interaction.commandName === "youtube") {
+    return handleYouTubeCommand(interaction).catch((err) =>
+      console.error("[youtube] Befehl fehlgeschlagen:", err)
+    );
+  }
+  if (isYouTubeControl(interaction)) {
+    return handleYouTubeControl(interaction).catch((err) =>
+      console.error("[youtube] Steuerung fehlgeschlagen:", err)
+    );
   }
 
   // --- Player-Steuerung (benoetigt den laufenden Hintergrund-Browser) ------
@@ -868,6 +1191,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           const titel = interaction.options.getString("titel");
           if (titel) {
             // Mit Titel: suchen und abspielen (wie /track).
+            endYouTube(guildId);
             const res = await h.search(titel);
             if (!res) {
               return interaction.editReply(
@@ -956,6 +1280,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           }
           // Genau ein Treffer -> direkt abspielen.
           if (results.length === 1) {
+            endYouTube(guildId);
             const info = await h.playResultIndex(q, 0);
             return interaction.editReply({
               embeds: [trackEmbed("🔎 Spielt jetzt", info || results[0])],
@@ -1008,6 +1333,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
         case "playlist": {
           const q = interaction.options.getString("name", true);
+          endYouTube(guildId);
           const title = await h.playPlaylist(q);
           return interaction.editReply(
             title
@@ -1028,6 +1354,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (interaction.commandName === "leave") {
     const connection = getVoiceConnection(guildId);
     clearAutojoin(guildId); // 24/7-Modus beenden, sonst Auto-Rejoin
+    dropYouTube(guildId);
     stopCapture(guildId);
     clearNowPlayingFor(guildId);
     stopBrowserIfIdle();
@@ -1045,6 +1372,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const hadStay = persistentGuilds.has(guildId) || loadAutojoin()?.guildId === guildId;
     const connection = getVoiceConnection(guildId);
     clearAutojoin(guildId);
+    dropYouTube(guildId);
     stopCapture(guildId);
     clearNowPlayingFor(guildId);
     stopBrowserIfIdle();
@@ -1149,6 +1477,7 @@ client.on(Events.MessageCreate, (message) => {
 // --- Sauberes Beenden ------------------------------------------------------
 async function shutdown() {
   stopNowPlaying();
+  for (const id of [...ytSessions.keys()]) dropYouTube(id);
   for (const id of activeFfmpeg.keys()) stopCapture(id);
   await stopBrowser().catch(() => {});
   client.destroy();

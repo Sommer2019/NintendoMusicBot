@@ -1,5 +1,8 @@
 # DCNintendoMusic auf dem Raspberry Pi (Pi 4, 64-bit)
 
+> **Einfacher per Docker:** [SETUP-DOCKER.md](SETUP-DOCKER.md) (Pi 5). Diese Anleitung
+> beschreibt die Installation ohne Docker.
+
 Der Code ist cross-platform. Auf Linux ersetzt **PulseAudio** das VB-Cable und
 **Xvfb** das versteckte Fenster. Der einzige echte Risikopunkt ist **Widevine**
 (DRM) auf ARM — deshalb steht der Widevine-Test ganz vorne.

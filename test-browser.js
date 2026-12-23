@@ -21,7 +21,7 @@ const visible = process.argv.includes("--visible");
 // browser-Optionen aus config.json lesen (executablePath/audioSink fuer Linux).
 let browserCfg = {};
 try {
-  const cfgPath = path.join(__dirname, "config.json");
+  const cfgPath = path.join(process.env.DATA_DIR || __dirname, "config.json");
   browserCfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")).browser ?? {};
 } catch {
   // ohne config.json laufen die Defaults aus browser.js
