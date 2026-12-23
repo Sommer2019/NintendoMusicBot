@@ -1,0 +1,65 @@
+# Anleitung: SETUP-DOCKER.md
+x-musicbot: &musicbot
+  image: nintendomusicbot
+  build:
+    context: .
+    dockerfile: docker/musicbot/Dockerfile
+  init: true
+  shm_size: 1gb # Chrome stuerzt mit den ueblichen 64 MB ab
+  stop_grace_period: 30s
+  environment:
+    TZ: Europe/Berlin
+  volumes:
+    - ./data/musicbot:/data
+
+services:
+  musicbot:
+    <<: *musicbot
+    restart: unless-stopped
+
+  # Einmaliger Nintendo-Login. Nur auf dem Pi selbst erreichbar (SSH-Tunnel),
+  # weil hier dein Passwort eingetippt wird.
+  musicbot-login:
+    <<: *musicbot
+    command: login
+    profiles: [login]
+    ports:
+      - "127.0.0.1:6080:6080"
+
+  # IMAP-Postfaecher fuer Claude (lesen und sortieren).
+  mail-mcp:
+    build: ./mail-mcp
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      MAIL_MCP_TOKEN: ${MAIL_MCP_TOKEN:-}
+    volumes:
+      - ./data/mail:/config:ro
+    network_mode: service:tailscale
+    depends_on:
+      tailscale:
+        condition: service_started
+        restart: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Macht NUR mail-mcp ueber HTTPS von aussen erreichbar (Tailscale Funnel).
+  # Kein Port am Router noetig.
+  tailscale:
+    image: tailscale/tailscale:stable
+    restart: unless-stopped
+    hostname: raspi-mail
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./docker/tailscale:/config:ro
+
+volumes:
+  tailscale-state:

@@ -22,7 +22,7 @@ const { startNintendoMusic } = require("./browser");
 let browserCfg = {};
 try {
   browserCfg =
-    JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"))
+    JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || __dirname, "config.json"), "utf8"))
       .browser ?? {};
 } catch {
   // Defaults aus browser.js

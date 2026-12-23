@@ -62,7 +62,7 @@ function resolveLinuxChromiumExecutable(explicitPath = "") {
 
 const DEFAULTS = {
   // Profilordner, in dem der Nintendo-Login persistiert wird.
-  userDataDir: path.join(__dirname, "chrome-profile"),
+  userDataDir: path.join(process.env.DATA_DIR || __dirname, "chrome-profile"),
   // Startseite von Nintendo Music.
   url: "https://music.nintendo.com/de-DE/",
   // true  = Fenster sichtbar (zum Einloggen / Debuggen)
@@ -223,6 +223,11 @@ async function startNintendoMusic(options = {}) {
 
     play: () => mediaPlay(page),
     pause: () => mediaPause(page),
+    /** Laeuft gerade Ton? (fuer den Wechsel zu YouTube und zurueck) */
+    isPlaying: () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("audio, video")].some((el) => !el.paused)
+      ),
     // Exakte aria-labels aus der Player-Leiste (class-Namen sind gehasht).
     next: () => clickAria(page, ["Nächster Track"]),
     prev: () => clickAria(page, ["Vorheriger Track"]),

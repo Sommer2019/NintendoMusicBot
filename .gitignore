@@ -2,3 +2,8 @@ node_modules/
 config.json
 chrome-profile/
 autojoin.json
+
+# Docker: Zugangsdaten und Laufzeitdaten
+.env
+data/
+mail-mcp/accounts.json

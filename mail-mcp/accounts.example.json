@@ -1,0 +1,17 @@
+{
+  "accounts": [
+    {
+      "name": "gmx",
+      "host": "imap.gmx.net",
+      "user": "dein.name@gmx.de",
+      "password": "PASSWORT_ODER_APP_PASSWORT"
+    },
+    {
+      "name": "uni",
+      "host": "imap.example.org",
+      "port": 993,
+      "user": "kennung",
+      "password": "PASSWORT_ODER_APP_PASSWORT"
+    }
+  ]
+}
