@@ -14,6 +14,8 @@ SD-Karte ab 32 GB, 64-Bit-System (`uname -m` zeigt `aarch64`) und Docker.
 > oder Lüfter hilft gegen Aussetzer. YouTube läuft ohne Browser und braucht viel
 > weniger. Der erste Build dauert länger als auf dem Pi 5.
 
+Docker installieren:
+
 
 ```bash
 curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER
