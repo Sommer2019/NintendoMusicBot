@@ -1,6 +1,6 @@
 # DCNintendoMusic auf dem Raspberry Pi (Pi 4, 64-bit)
 
-> **Einfacher per Docker:** [SETUP-DOCKER.md](SETUP-DOCKER.md) (Pi 5). Diese Anleitung
+> **Einfacher per Docker:** [SETUP-DOCKER.md](SETUP-DOCKER.md) (Pi 4B und 5). Diese Anleitung
 > beschreibt die Installation ohne Docker.
 
 Der Code ist cross-platform. Auf Linux ersetzt **PulseAudio** das VB-Cable und

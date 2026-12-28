@@ -10,7 +10,7 @@ ab — der Bot überträgt nur den Ton. Er kümmert sich nicht um Login/DRM.
 Mit **`/youtube <Titel oder Link>`** spielt er außerdem YouTube ohne
 eingeblendete Werbung, ganz ohne Browser.
 
-> **Raspberry Pi 5 / Docker:** siehe [SETUP-DOCKER.md](SETUP-DOCKER.md). Dort
+> **Raspberry Pi 4B / 5 mit Docker:** siehe [SETUP-DOCKER.md](SETUP-DOCKER.md). Dort
 > steht auch der optionale Mail-Container für Claude. Die Schritte unten gelten
 > für Windows.
 

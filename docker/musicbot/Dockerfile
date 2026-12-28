@@ -1,4 +1,4 @@
-# Musikbot fuer Raspberry Pi 5 (arm64), laeuft auch auf amd64.
+# Musikbot fuer Raspberry Pi 4B und 5 (arm64), laeuft auch auf amd64.
 FROM node:22-trixie-slim
 
 RUN apt-get update \
