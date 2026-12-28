@@ -1,4 +1,4 @@
-# Docker auf dem Raspberry Pi 5
+# Docker auf dem Raspberry Pi 4B / 5
 
 Zwei unabhängige Teile, einzeln nutzbar:
 
@@ -7,7 +7,13 @@ Zwei unabhängige Teile, einzeln nutzbar:
 | `musicbot` | Discord-Bot: Nintendo Music (Browser) und YouTube (`yt-dlp`) |
 | `mail-mcp` + `tailscale` | Gibt Claude Zugriff auf deine IMAP-Postfächer, z. B. für die Morgenpost-Routine |
 
-**Voraussetzung:** 64-Bit-System (`uname -m` zeigt `aarch64`) und Docker:
+**Voraussetzung:** Raspberry Pi 4B oder 5 mit mindestens 2 GB RAM (besser 4 GB),
+SD-Karte ab 32 GB, 64-Bit-System (`uname -m` zeigt `aarch64`) und Docker.
+
+> **Pi 4B:** Der Browser für Nintendo Music lastet ihn spürbar aus. Ein Kühlkörper
+> oder Lüfter hilft gegen Aussetzer. YouTube läuft ohne Browser und braucht viel
+> weniger. Der erste Build dauert länger als auf dem Pi 5.
+
 
 ```bash
 curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER
@@ -189,6 +195,7 @@ git pull && docker compose build --pull --no-cache && docker compose pull tailsc
 | „Datenordner ist nicht beschreibbar" | `sudo chown -R 1000:1000 data/musicbot` |
 | `accounts.json nicht lesbar: EACCES` | `sudo chown -R 1000:1000 data/mail` |
 | Fehler `9012-5401` / Titel startet nicht | Widevine: Teil 1, Schritt 2 wiederholen und Log ansehen |
+| Ton stockt (vor allem Pi 4B) | `vcgencmd get_throttled` muss `0x0` zeigen, sonst Kühlung oder Netzteil verbessern. Auslastung: `docker stats` |
 | Bot im Channel, aber stumm | `docker compose exec musicbot pactl list short sink-inputs` muss beim Abspielen eine Zeile zeigen |
 | Claude meldet 401 | Wert im Connector muss mit `Bearer ` beginnen und zum Token in `.env` passen |
 | Adresse von außen nicht erreichbar | `docker compose logs tailscale`; Funnel, MagicDNS und HTTPS eingeschaltet? |
