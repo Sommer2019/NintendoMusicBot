@@ -49,7 +49,13 @@ case "$mode" in
     websockify --web /usr/share/novnc 6080 localhost:5900 >/dev/null 2>&1 &
     echo "Browser oeffnen:  http://localhost:6080/vnc.html?autoconnect=1&resize=scale"
     echo "Einloggen, kurz etwas abspielen, dann hier STRG+C."
-    node test-browser.js --visible &
+    # Normales Chrome statt des per Playwright gesteuerten: Eingeloggt wird von
+    # Hand. password-store wie bei Playwright, sonst kann der Bot die Cookies
+    # nicht entschluesseln.
+    google-chrome-stable --user-data-dir="$DATA_DIR/chrome-profile" \
+      --password-store=basic --no-sandbox --no-first-run \
+      --no-default-browser-check --window-position=0,0 --window-size=1280,720 \
+      https://music.nintendo.com/de-DE/ >/dev/null 2>&1 &
     ;;
   *)
     echo "Unbekannter Modus: $mode (bot|login)" >&2
