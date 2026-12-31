@@ -59,6 +59,11 @@ bei Nintendo Music einloggen und **kurz einen Titel abspielen**. Läuft die
 Zeit im Player weiter, funktioniert der Kopierschutz (Widevine). Danach im
 Pi-Terminal STRG+C; der Login liegt in `data/musicbot/chrome-profile/`.
 
+Im Login-Fenster läuft ein normales Chrome, das nicht ferngesteuert wird. Den
+Hinweis zu `--no-sandbox` kannst du wegklicken. Kommt von Nintendo „An
+error has occurred. Please try again later.“, STRG+C drücken, das Profil mit
+`rm -rf data/musicbot/chrome-profile` zurücksetzen und den Login neu starten.
+
 ### 3. Starten
 
 ```bash
