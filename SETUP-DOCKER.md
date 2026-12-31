@@ -76,15 +76,23 @@ docker compose logs -f musicbot
 
 ### YouTube
 
-`/youtube suche:<Titel oder Link>` spielt ohne Browser und ohne eingeblendete
-Werbung. Es braucht keinen Nintendo-Login. Playlist-Links (bis 50 Titel) und
-Links anderer Seiten wie SoundCloud oder Bandcamp gehen auch.
+`/youtube` spielt ohne Browser und ohne eingeblendete Werbung. Es braucht keinen
+Nintendo-Login. Links anderer Seiten wie SoundCloud oder Bandcamp gehen auch.
 
+| Eingabe | Was passiert |
+|---|---|
+| `/youtube link:<Video>` | spielt das Video |
+| `/youtube link:<Playlist>` | spielt die Playlist (bis 50 Titel) |
+| `/youtube link:<Video aus einer Playlist> playlist:True` | ganze Playlist, ab diesem Video |
+| `/youtube suche:<Titel>` | spielt den ersten Treffer |
+
+- Links gehen auch in den anderen Befehlen: `/play`, `/track` und `/playlist`
+  spielen sofort, `/queue add` reiht ein. `/playlist` nimmt immer die ganze Playlist.
 - Läuft schon etwas von YouTube, wird hinten eingereiht. `sofort:True` spielt gleich.
 - `/play`, `/pause`, `/skip`, `/back`, `/loop`, `/volume` und `/queue` steuern
   immer das, was gerade läuft.
 - Ist die Liste zu Ende, läuft Nintendo Music weiter. `/track` und `/playlist`
-  wechseln sofort zurück.
+  mit einem Namen statt einem Link wechseln sofort zurück.
 - Vom Kanal selbst eingesprochene Werbung („Sponsor") bleibt im Video enthalten.
 
 **Spielt YouTube plötzlich nicht mehr?** Fast immer hilft ein neues `yt-dlp`:

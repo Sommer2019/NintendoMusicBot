@@ -20,17 +20,45 @@ const RESOLVE_TIMEOUT_MS = 60_000;
 const COMMON_ARGS = [
   "--ignore-config",
   "--no-warnings",
-  "--no-playlist", // watch?v=…&list=… -> nur das Video, nicht die ganze Liste
+  "--no-playlist", // watch?v=…&list=… -> nur das Video (siehe resolveTracks)
   // Alle unterstuetzten Seiten, aber NICHT der "generic"-Extractor. Der wuerde
   // jede beliebige Adresse abrufen, also auch Geraete im Heimnetz.
   "--ies", "all,-generic",
   "--js-runtimes", "node",
 ];
 
+function isLink(text) {
+  return /^https?:\/\//i.test(text.trim());
+}
+
 /** Suchbegriff oder Link -> Argument fuer yt-dlp. */
 function toTarget(query) {
   const q = query.trim();
-  return /^https?:\/\//i.test(q) ? q : `ytsearch1:${q}`;
+  return isLink(q) ? q : `ytsearch1:${q}`;
+}
+
+/**
+ * YouTube-Link zu einem Video, das aus einer Playlist heraus geteilt wurde
+ * (watch?v=…&list=…) -> Video-ID. Alles andere -> null.
+ */
+function videoInPlaylist(link) {
+  if (!isLink(link)) return null;
+  let url;
+  try {
+    url = new URL(link.trim());
+  } catch {
+    return null;
+  }
+  if (!url.searchParams.get("list")) return null;
+  if (/^(www\.)?youtu\.be$/i.test(url.hostname)) return url.pathname.slice(1) || null;
+  if (/(^|\.)youtube\.com$/i.test(url.hostname)) return url.searchParams.get("v");
+  return null;
+}
+
+/** Playlist beim verlinkten Video beginnen lassen, der Anfang kommt danach. */
+function startAtVideo(tracks, videoId) {
+  const i = tracks.findIndex((t) => t.url.includes(`v=${videoId}`));
+  return i > 0 ? [...tracks.slice(i), ...tracks.slice(0, i)] : tracks;
 }
 
 function toTrack(entry) {
@@ -53,13 +81,17 @@ function parseTracks(json) {
   return entries.map(toTrack).filter(Boolean);
 }
 
-/** Sucht bzw. loest einen Link auf. Gibt [] zurueck, wenn nichts gefunden wurde. */
-function resolveTracks(query) {
+/**
+ * Sucht bzw. loest einen Link auf. Gibt [] zurueck, wenn nichts gefunden wurde.
+ *   playlist: bei watch?v=…&list=… die ganze Playlist statt nur das Video
+ */
+function resolveTracks(query, { playlist = false } = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(
       YTDLP_PATH,
       [
         ...COMMON_ARGS,
+        ...(playlist ? ["--yes-playlist"] : []),
         "--flat-playlist",
         "--playlist-end", String(MAX_PLAYLIST_ITEMS),
         "--dump-single-json",
@@ -87,7 +119,8 @@ function resolveTracks(query) {
       if (tracks.length === 0 && code !== 0) {
         return reject(new Error(err.trim() || `yt-dlp beendet (Code ${code})`));
       }
-      resolve(tracks);
+      const videoId = playlist && videoInPlaylist(query);
+      resolve(videoId ? startAtVideo(tracks, videoId) : tracks);
     });
   });
 }
@@ -200,4 +233,11 @@ class YouTubeSession {
   }
 }
 
-module.exports = { resolveTracks, parseTracks, toTarget, YouTubeSession };
+module.exports = {
+  resolveTracks,
+  parseTracks,
+  toTarget,
+  isLink,
+  videoInPlaylist,
+  YouTubeSession,
+};

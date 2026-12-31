@@ -11,6 +11,8 @@
 //    /volume up[anzahl] /volume down[anzahl] /volume set <prozent>
 //    /track <name> /title <name> /queue add <name> | /queue clear
 //    /youtube <suche|link>  (ohne Browser und ohne Werbung, siehe youtube.js)
+//  Ein Link in /play, /track, /title, /playlist oder /queue add geht ebenfalls
+//  an YouTube.
 // ---------------------------------------------------------------------------
 
 const { spawn } = require("node:child_process");
@@ -45,7 +47,12 @@ const {
   getVoiceConnection,
   entersState,
 } = require("@discordjs/voice");
-const { resolveTracks, YouTubeSession } = require("./youtube");
+const {
+  resolveTracks,
+  isLink,
+  videoInPlaylist,
+  YouTubeSession,
+} = require("./youtube");
 
 // --- Konfiguration laden ---------------------------------------------------
 // DATA_DIR (Docker): Ordner fuer config.json, Login-Profil und autojoin.json.
@@ -170,6 +177,7 @@ function makeNpEmbed(np) {
     .setAuthor({ name: NP_AUTHOR })
     .setTitle(np.title)
     .setColor(0xe60012); // Nintendo-Rot
+  if (np.url) embed.setURL(np.url); // YouTube: Titel fuehrt zum Video
   if (np.game) embed.setDescription(np.game);
   if (np.image) embed.setThumbnail(np.image);
   return embed;
@@ -181,6 +189,7 @@ function trackEmbed(header, info) {
     .setAuthor({ name: header })
     .setTitle(info.title)
     .setColor(0xe60012);
+  if (info.url) embed.setURL(info.url);
   if (info.game) embed.setDescription(info.game);
   if (info.image) embed.setThumbnail(info.image);
   return embed;
@@ -419,13 +428,46 @@ async function pauseBrowserForYouTube(session) {
 }
 
 async function handleYouTubeCommand(interaction) {
+  const { options } = interaction;
+  const query = options.getString("link") ?? options.getString("suche");
+  if (!query) {
+    return interaction.reply({
+      content: "Gib einen `link` (Video oder Playlist) oder eine `suche` an.",
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+  return startYouTube(interaction, {
+    query,
+    now: options.getBoolean("sofort") ?? false,
+    playlist: options.getBoolean("playlist") ?? false,
+  });
+}
+
+// Link in einem der Nintendo-Befehle? Dann die Angaben fuer startYouTube.
+function youTubeLinkRequest({ commandName, options }) {
+  const option = {
+    play: "titel",
+    track: "name",
+    title: "name",
+    playlist: "name",
+    queue: "name",
+  }[commandName];
+  const query = option && options.getString(option);
+  if (!query || !isLink(query)) return null;
+  if (commandName === "queue" && options.getString("aktion") !== "add") return null;
+  return {
+    query,
+    now: commandName !== "queue",
+    playlist: commandName === "playlist",
+  };
+}
+
+async function startYouTube(interaction, { query, now, playlist }) {
   const guildId = interaction.guildId;
-  const query = interaction.options.getString("suche", true);
-  const now = interaction.options.getBoolean("sofort") ?? false;
   const voiceChannel = interaction.member?.voice?.channel;
   if (!getVoiceConnection(guildId) && !voiceChannel) {
     return interaction.reply({
-      content: "Geh erst in einen Voice-Channel, dann /youtube.",
+      content: `Geh erst in einen Voice-Channel, dann /${interaction.commandName}.`,
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -433,7 +475,7 @@ async function handleYouTubeCommand(interaction) {
 
   let tracks;
   try {
-    tracks = await resolveTracks(query);
+    tracks = await resolveTracks(query, { playlist });
   } catch (err) {
     console.error("[youtube] Suche fehlgeschlagen:", err.message);
     return interaction.editReply(
@@ -477,6 +519,10 @@ async function handleYouTubeCommand(interaction) {
 
   const more = tracks.length > 1 ? ` (+${tracks.length - 1} weitere)` : "";
   return interaction.editReply({
+    content:
+      !playlist && videoInPlaylist(query)
+        ? "Das Video gehört zu einer Playlist. Für die ganze: `/youtube` mit `playlist:True`."
+        : undefined,
     embeds: [
       trackEmbed(
         (startNow ? "▶️ Spielt jetzt" : "➕ Eingereiht") + more,
@@ -962,9 +1008,21 @@ const commands = [
     .setDescription("YouTube ohne Werbung abspielen (auch SoundCloud-/Bandcamp-Links u. a.)")
     .addStringOption((o) =>
       o
+        .setName("link")
+        .setDescription("Link zu einem Video oder einer Playlist")
+        .setRequired(false)
+    )
+    .addStringOption((o) =>
+      o
         .setName("suche")
-        .setDescription("Titel, Video-Link oder Playlist-Link")
-        .setRequired(true)
+        .setDescription("Oder: Titel suchen")
+        .setRequired(false)
+    )
+    .addBooleanOption((o) =>
+      o
+        .setName("playlist")
+        .setDescription("Video-Link aus einer Playlist: ganze Playlist spielen")
+        .setRequired(false)
     )
     .addBooleanOption((o) =>
       o
@@ -1140,6 +1198,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (interaction.commandName === "youtube") {
     return handleYouTubeCommand(interaction).catch((err) =>
       console.error("[youtube] Befehl fehlgeschlagen:", err)
+    );
+  }
+  const linkRequest = youTubeLinkRequest(interaction);
+  if (linkRequest) {
+    return startYouTube(interaction, linkRequest).catch((err) =>
+      console.error("[youtube] Link fehlgeschlagen:", err)
     );
   }
   if (isYouTubeControl(interaction)) {
