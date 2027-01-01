@@ -10,6 +10,7 @@
 //    /play /pause /skip[anzahl] /back[anzahl] /loop[modus]
 //    /volume up[anzahl] /volume down[anzahl] /volume set <prozent>
 //    /track <name> /title <name> /queue add <name> | /queue clear
+//    /animalcrossing [wetter]  (Stundenmusik passend zur Uhrzeit)
 //    /youtube <suche|link>  (ohne Browser und ohne Werbung, siehe youtube.js)
 //  Ein Link in /play, /track, /title, /playlist oder /queue add geht ebenfalls
 //  an YouTube.
@@ -1004,6 +1005,20 @@ const commands = [
       o.setName("name").setDescription("Playlist-Name").setRequired(true)
     ),
   new SlashCommandBuilder()
+    .setName("animalcrossing")
+    .setDescription("Animal Crossing: New Horizons passend zur aktuellen Uhrzeit")
+    .addStringOption((o) =>
+      o
+        .setName("wetter")
+        .setDescription("Welche Fassung? (Standard: Sonne)")
+        .setRequired(false)
+        .addChoices(
+          { name: "Sonne", value: "sonne" },
+          { name: "Regen", value: "regen" },
+          { name: "Schnee", value: "schnee" }
+        )
+    ),
+  new SlashCommandBuilder()
     .setName("youtube")
     .setDescription("YouTube ohne Werbung abspielen (auch SoundCloud-/Bandcamp-Links u. a.)")
     .addStringOption((o) =>
@@ -1224,6 +1239,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     "title",
     "queue",
     "playlist",
+    "animalcrossing",
   ]);
   if (playerCommands.has(interaction.commandName)) {
     if (!browserEnabled) {
@@ -1246,7 +1262,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     // Karte erscheint ohnehin nur, sobald wirklich ein Track laeuft.
     startNowPlaying();
     // Diagnose: kurz nach einem Play-Befehl den Media-Status loggen.
-    if (["play", "track", "playlist"].includes(interaction.commandName)) {
+    if (["play", "track", "playlist", "animalcrossing"].includes(interaction.commandName)) {
       setTimeout(() => h.diag().catch(() => {}), 6000);
     }
     try {
@@ -1404,6 +1420,20 @@ client.on(Events.InteractionCreate, async (interaction) => {
               ? `📃 Spiele Playlist **${title}**.`
               : `Playlist **${q}** nicht gefunden oder nicht abspielbar.`
           );
+        }
+        case "animalcrossing": {
+          const weather = interaction.options.getString("wetter") ?? "sonne";
+          endYouTube(guildId);
+          const info = await h.playHourly(weather);
+          if (!info) {
+            return interaction.editReply(
+              "Die Stundenmusik ließ sich nicht starten. Details stehen im Bot-Log."
+            );
+          }
+          const icon = { sonne: "☀️", regen: "🌧️", schnee: "❄️" }[weather];
+          return interaction.editReply({
+            embeds: [trackEmbed(`${icon} Animal Crossing nach Uhrzeit`, info)],
+          });
         }
       }
     } catch (err) {

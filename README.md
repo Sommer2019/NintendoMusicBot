@@ -93,8 +93,9 @@ npm start
 5. Im **Browser** Nintendo Music abspielen → es läuft im Voice-Channel.
 6. **`/ping`** ist ein kleiner Test. **`/volume up|down [anzahl]`** ändert die Lautstärke in 10%-Schritten, **`/volume set <prozent>`** setzt sie direkt.
 7. **`/track <name>`** und **`/title <name>`** suchen Titel zum Abspielen. **`/queue add <name>`** reiht ein, **`/queue clear`** leert die Warteschlange.
-8. **`/youtube link:<Link>`** spielt ein Video oder eine Playlist, **`/youtube suche:<Titel>`** sucht. Links gehen auch direkt in `/play`, `/track`, `/playlist` und `/queue add`. Ohne Docker brauchst du dafür Python und `pip install "yt-dlp[default]"`. Solange YouTube läuft, gelten `/pause`, `/skip`, `/loop` usw. dafür.
-9. **`/leave`** stoppt und trennt den Bot. **`/status`** zeigt den Zustand.
+8. **`/animalcrossing [wetter]`** spielt die Musik aus *Animal Crossing: New Horizons* passend zur Uhrzeit (Sonne, Regen oder Schnee). Zur vollen Stunde wechselt der Song von selbst. `/track`, `/playlist`, `/skip` und `/back` beenden den Modus.
+9. **`/youtube link:<Link>`** spielt ein Video oder eine Playlist, **`/youtube suche:<Titel>`** sucht. Links gehen auch direkt in `/play`, `/track`, `/playlist` und `/queue add`. Ohne Docker brauchst du dafür Python und `pip install "yt-dlp[default]"`. Solange YouTube läuft, gelten `/pause`, `/skip`, `/loop` usw. dafür.
+10. **`/leave`** stoppt und trennt den Bot. **`/status`** zeigt den Zustand.
 
 > Hinweis: Der Discord-Bot antwortet jetzt sofort auf Slash-Commands. Falls du auf dem Pi keinen echten Desktop-Server hast, wird für den Browser automatisch Xvfb genutzt.
 

@@ -81,6 +81,14 @@ const DEFAULTS = {
   audioSink: "ntmusic",
 };
 
+// "Animal Crossing: New Horizons"-Playlists mit je einem Song pro Stunde. Ihre
+// Namen stehen auf der Seite nur als Bild, deshalb die festen IDs.
+const HOURLY_PLAYLISTS = {
+  sonne: "b0e5954d-9eda-4a8c-864b-a268cc39c06f", // A Sunny Day
+  regen: "7c435800-c1b0-4e81-aafb-bdd01978b890", // A Rainy Day
+  schnee: "e1357b87-0266-4ba8-be69-f8d82f39fa87", // A Snowy Day
+};
+
 /**
  * Startet Chrome, oeffnet Nintendo Music und versucht, die Wiedergabe zu
  * starten. Gibt { ctx, page, stop } zurueck.
@@ -216,21 +224,52 @@ async function startNintendoMusic(options = {}) {
   // Lautstaerke 0..1 merken (Media-Element-Volume, unabhaengig vom System).
   let volume = 1;
 
+  // Stundenmodus: { weather, pausedHour } | null. Die Seite wechselt zur vollen
+  // Stunde selbst; nur nach einer Pause muss der Song evtl. neu gewaehlt werden.
+  let hourly = null;
+  const startHourly = async (weather) => {
+    hourly = null;
+    const info = await playHourly(page, cfg.url, weather);
+    if (!info) return false;
+    hourly = { weather, pausedHour: null };
+    await setMediaVolume(page, volume); // Seite wurde neu geladen
+    return info;
+  };
+  // Alles, was etwas anderes abspielt, beendet den Stundenmodus.
+  const leaveHourly =
+    (action) =>
+    (...args) => {
+      hourly = null;
+      return action(...args);
+    };
+
   return {
     ctx,
     page,
     stop,
 
-    play: () => mediaPlay(page),
-    pause: () => mediaPause(page),
+    play: () => {
+      const pausedHour = hourly?.pausedHour ?? null;
+      if (pausedHour === null) return mediaPlay(page);
+      hourly.pausedHour = null;
+      return pausedHour === new Date().getHours()
+        ? mediaPlay(page)
+        : startHourly(hourly.weather);
+    },
+    pause: () => {
+      if (hourly) hourly.pausedHour ??= new Date().getHours();
+      return mediaPause(page);
+    },
+    /** Animal Crossing passend zur Uhrzeit: "sonne" | "regen" | "schnee". */
+    playHourly: startHourly,
     /** Laeuft gerade Ton? (fuer den Wechsel zu YouTube und zurueck) */
     isPlaying: () =>
       page.evaluate(() =>
         [...document.querySelectorAll("audio, video")].some((el) => !el.paused)
       ),
     // Exakte aria-labels aus der Player-Leiste (class-Namen sind gehasht).
-    next: () => clickAria(page, ["Nächster Track"]),
-    prev: () => clickAria(page, ["Vorheriger Track"]),
+    next: leaveHourly(() => clickAria(page, ["Nächster Track"])),
+    prev: leaveHourly(() => clickAria(page, ["Vorheriger Track"])),
     // Repeat: einmal durchschalten (aus -> alle -> einer -> aus).
     cycleLoop: () => cycleLoop(page),
     // Repeat gezielt setzen: "one" | "all" | "stop".
@@ -253,12 +292,14 @@ async function startNintendoMusic(options = {}) {
     getVolume: () => Math.round(volume * 100),
 
     /** Track suchen und ersten Treffer abspielen. */
-    search: (query) => searchAndPlay(page, query),
+    search: leaveHourly((query) => searchAndPlay(page, query)),
 
     /** Mehrere Treffer als Liste (fuer Auswahlmenue). */
     searchResults: (query, limit) => searchResults(page, query, limit),
     /** Den N-ten Treffer abspielen. */
-    playResultIndex: (query, index) => playResultIndex(page, query, index),
+    playResultIndex: leaveHourly((query, index) =>
+      playResultIndex(page, query, index)
+    ),
 
     /** Track suchen und als Naechstes einreihen. */
     queueNext: (query) => queueNext(page, query),
@@ -266,7 +307,7 @@ async function startNintendoMusic(options = {}) {
     queueResultIndex: (query, index) => queueResultIndex(page, query, index),
 
     /** Playlist suchen und abspielen. */
-    playPlaylist: (query) => playPlaylist(page, query),
+    playPlaylist: leaveHourly((query) => playPlaylist(page, query)),
 
     /** Aktuell laufenden Titel auslesen: { title, game, image } | null. */
     nowPlaying: () => getNowPlaying(page),
@@ -998,6 +1039,44 @@ async function playPlaylist(page, query) {
   console.warn(
     '[browser] "Abspielen"-Button auf der Playlist nicht gefunden. Buttons:'
   );
+  await dumpButtons(page);
+  return false;
+}
+
+/**
+ * Oeffnet die Stunden-Playlist und drueckt "Basierend auf der aktuellen Zeit".
+ * Gibt den laufenden Titel zurueck oder false, wenn nichts anlief.
+ */
+async function playHourly(page, baseUrl, weather) {
+  const url = new URL(`playlist/${HOURLY_PLAYLISTS[weather]}/`, baseUrl);
+  await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60000 });
+
+  // Zwei Versuche: Beim ersten kann noch ein Hinweisfenster im Weg sein.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await page
+        .getByRole("button", { name: /basierend auf der aktuellen zeit/i })
+        .first()
+        .click({ timeout: attempt === 1 ? 30000 : 10000 });
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll("audio, video")].some(
+            (el) => !el.paused && el.currentTime > 0
+          ),
+        null,
+        { timeout: 20000 }
+      );
+      const info = await getNowPlaying(page);
+      console.log(`[browser] Stundenmodus (${weather}): "${info?.title ?? "?"}".`);
+      return info ?? { title: "Animal Crossing: New Horizons", game: "", image: null };
+    } catch (err) {
+      console.warn(
+        `[browser] Stundenmodus, Versuch ${attempt}/2:`,
+        err.message.split("\n")[0]
+      );
+      if (attempt === 1) await tryCloseModals(page);
+    }
+  }
   await dumpButtons(page);
   return false;
 }
