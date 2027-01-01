@@ -444,8 +444,9 @@ async function handleYouTubeCommand(interaction) {
   });
 }
 
-// Link in einem der Nintendo-Befehle? Dann die Angaben fuer startYouTube.
-function youTubeLinkRequest({ commandName, options }) {
+// Nintendo-Befehl mit Link oder "quelle: YouTube"? Dann die Angaben fuer
+// startYouTube, sonst null.
+function youTubeRequest({ commandName, options }) {
   const option = {
     play: "titel",
     track: "name",
@@ -454,7 +455,8 @@ function youTubeLinkRequest({ commandName, options }) {
     queue: "name",
   }[commandName];
   const query = option && options.getString(option);
-  if (!query || !isLink(query)) return null;
+  if (!query) return null;
+  if (!isLink(query) && options.getString("quelle") !== "youtube") return null;
   if (commandName === "queue" && options.getString("aktion") !== "add") return null;
   return {
     query,
@@ -859,6 +861,17 @@ const client = new Client({
   ],
 });
 
+// Fuer /track und /title: wo gesucht wird.
+const sourceOption = (o) =>
+  o
+    .setName("quelle")
+    .setDescription("Wo suchen? (Standard: Nintendo Music)")
+    .setRequired(false)
+    .addChoices(
+      { name: "Nintendo Music", value: "nintendo" },
+      { name: "YouTube", value: "youtube" }
+    );
+
 const commands = [
   new SlashCommandBuilder()
     .setName("join")
@@ -972,13 +985,15 @@ const commands = [
     .setDescription("Titel suchen und abspielen")
     .addStringOption((o) =>
       o.setName("name").setDescription("Titel oder Suchbegriff").setRequired(true)
-    ),
+    )
+    .addStringOption(sourceOption),
   new SlashCommandBuilder()
     .setName("title")
     .setDescription("Titel suchen und abspielen (Alias zu /track)")
     .addStringOption((o) =>
       o.setName("name").setDescription("Titel oder Suchbegriff").setRequired(true)
-    ),
+    )
+    .addStringOption(sourceOption),
   new SlashCommandBuilder()
     .setName("queue")
     .setDescription("Warteschlange verwalten: einreihen oder leeren")
@@ -1215,10 +1230,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
       console.error("[youtube] Befehl fehlgeschlagen:", err)
     );
   }
-  const linkRequest = youTubeLinkRequest(interaction);
-  if (linkRequest) {
-    return startYouTube(interaction, linkRequest).catch((err) =>
-      console.error("[youtube] Link fehlgeschlagen:", err)
+  const ytRequest = youTubeRequest(interaction);
+  if (ytRequest) {
+    return startYouTube(interaction, ytRequest).catch((err) =>
+      console.error("[youtube] Start fehlgeschlagen:", err)
     );
   }
   if (isYouTubeControl(interaction)) {

@@ -85,6 +85,7 @@ Nintendo-Login. Links anderer Seiten wie SoundCloud oder Bandcamp gehen auch.
 | `/youtube link:<Playlist>` | spielt die Playlist (bis 50 Titel) |
 | `/youtube link:<Video aus einer Playlist> playlist:True` | ganze Playlist, ab diesem Video |
 | `/youtube suche:<Titel>` | spielt den ersten Treffer |
+| `/track name:<Titel> quelle:YouTube` | spielt den ersten Treffer sofort, `/title` genauso |
 
 - Links gehen auch in den anderen Befehlen: `/play`, `/track` und `/playlist`
   spielen sofort, `/queue add` reiht ein. `/playlist` nimmt immer die ganze Playlist.
